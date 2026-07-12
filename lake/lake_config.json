@@ -1,98 +1,133 @@
 {
+  "_comment": [
+    "DESCRIPTION of the market-truth lake this repo CONSUMES — not a build spec.",
+    "Nothing here is executed. Editing this file does not change the lake.",
+    "",
+    "The lake is produced by trade-flow (/mnt/projects/trade-flow):",
+    "  scripts/fetch_adjustments.py  -> refresh dividend factors from IBKR into Postgres",
+    "  scripts/export_lake.py        -> write the Parquet lake to $LAKE_ROOT",
+    "To change the lake's contents, schema or features, change trade-flow's",
+    "src/research/lake.py and src/research/pipeline.py — not this file. This only",
+    "records what a consumer may rely on.",
+    "",
+    "Verify the lake against this description with:  python validate_lake.py"
+  ],
+
+  "producer": {
+    "repo": "/mnt/projects/trade-flow",
+    "entrypoint": "python scripts/export_lake.py --resolution daily",
+    "system_of_record": "PostgreSQL 'tradeflow' (bars_5min, bars_daily, adjustment_factors)",
+    "note": "Postgres is the ingestion system-of-record; this lake is its analytical projection. Bars are stored RAW and immutable there; adjustment is applied on export."
+  },
+
+  "location": {
+    "root": "$LAKE_ROOT",
+    "default": "/mnt/data/lake",
+    "rationale": "Outside every checkout, so any repo can consume it without depending on trade-flow's working tree. Set LAKE_ROOT in .env.",
+    "gitignored": true
+  },
+
   "source": {
     "provider": "IBKR",
     "feed": "TRADES",
-    "adjustment": "all",
-    "adjustment_method": "splits from TRADES; dividends applied via adj_factor = ADJUSTED_LAST/TRADES daily close (ADJUSTED_LAST is silently ignored on intraday bars, so it cannot be requested directly)",
     "use_rth": true,
-    "derived_from": "tradeflow.bars_5min (aggregated to 1d)",
-    "raw_recoverable": "raw_price = price / adj_factor"
+    "bar_origin": "bars_5min aggregated to 1d (first open, max high, min low, last close, sum volume, volume-weighted wap, sum trade_count)",
+    "adjustment": "all",
+    "adjustment_method": [
+      "Splits: already applied by IBKR within the TRADES feed.",
+      "Dividends: NOT in TRADES. Applied on read via adj_factor, derived from IBKR's",
+      "own daily ADJUSTED_LAST / TRADES close ratio.",
+      "ADJUSTED_LAST cannot simply be requested for intraday bars: IBKR accepts the",
+      "request and silently returns unadjusted TRADES data, with no error (verified",
+      "against the gateway 2026-07-12). Hence the factor is derived, not downloaded."
+    ],
+    "raw_recoverable": "raw_price = price / adj_factor",
+    "restatement_warning": "Adjusted prices are retroactively restated on every new ex-dividend date. Re-running fetch_adjustments.py rescales prior history, changing past feature values and invalidating cached backtests. Keeping adj_factor in the lake makes that visible and reversible rather than silent."
   },
-  "universe": [
-    "AAPL",
-    "ADBE",
-    "AMD",
-    "AMZN",
-    "BAC",
-    "COST",
-    "CRM",
-    "CSCO",
-    "CVX",
-    "DIS",
-    "GOOGL",
-    "HD",
-    "JNJ",
-    "JPM",
-    "KO",
-    "MA",
-    "META",
-    "MSFT",
-    "NVDA",
-    "ORCL",
-    "PEP",
-    "PG",
-    "TSLA",
-    "UNH",
-    "V",
-    "WMT",
-    "XOM"
-  ],
-  "timeframe": "1d",
-  "start": "2025-06-03",
-  "end": "2026-07-10",
+
+  "layout": {
+    "path": "$LAKE_ROOT/daily/{symbol}.parquet",
+    "one_file_per_symbol": true,
+    "symbol_column": null,
+    "symbol_note": "The symbol lives in the FILENAME (vbt's path_to_key derives it from the stem). A single long-format file makes 'symbol' a data COLUMN rather than a dimension — vbt.ParquetData.pull then returns a flat frame with no symbol axis. That is the bug this layout exists to prevent.",
+    "engine": "pyarrow",
+    "compression": "snappy"
+  },
+
+  "index": {
+    "name": "datetime",
+    "dtype": "datetime64[ns, UTC]",
+    "sorted": true,
+    "unique": true,
+    "note": "Daily bars are date markers stamped at 00:00 UTC on the trading date. Postgres stores naive Europe/Oslo wall-clock (a known write-path issue, tracked in trade-flow spec 009); the US session never crosses midnight in Oslo, so the calendar date IS the trading date and no shifting is applied. Sub-daily resolutions DO need the Oslo->UTC conversion (research.pipeline.localize_bars)."
+  },
+
+  "columns": {
+    "case": "lowercase",
+    "case_rationale": "Deliberate, against vbt's own capitalized convention: capitalized names are tedious to type by hand and force a case-switch between Postgres ('close'), the feature specs ('close') and the lake ('Close'). vbt resolves OHLCV case-insensitively — data.close, data.ohlcv and vbt.PF.from_holding(data.close) all work on lowercase (verified). Do not rename back to Close.",
+    "order": [
+      "open", "high", "low", "close", "volume", "wap", "trade_count",
+      "adj_factor", "fracdiff_close", "realized_vol_20", "vwap_dev_20"
+    ],
+    "dtypes": {
+      "open": "float64",
+      "high": "float64",
+      "low": "float64",
+      "close": "float64",
+      "volume": "float64",
+      "wap": "float64",
+      "trade_count": "int64",
+      "adj_factor": "float64",
+      "fracdiff_close": "float64",
+      "realized_vol_20": "float64",
+      "vwap_dev_20": "float64"
+    },
+    "adjusted": ["open", "high", "low", "close", "wap"],
+    "not_adjusted": ["volume", "trade_count"],
+    "adjustment_note": "Dividend adjustment rescales prices, never share counts. 'wap' IS adjusted: vwap_dev_20 compares close against a VWAP built from wap, so adjusting one without the other would turn that feature into a measurement of the dividend itself."
+  },
+
   "features": {
+    "_note": "Defined by trade-flow's services/feature_engine.py and computed over the FULL history before any slicing, so only the leading warm-up rows are NaN — there are no interior gaps.",
     "fracdiff_close": {
-      "column": "Close",
-      "transform": "log",
+      "kind": "frac_diff",
+      "input": "log(close)",
       "d": 0.4,
       "threshold": 0.001,
-      "d_selection": "min_ffd ADF p<0.05, global (max over symbols)"
+      "warmup_rows": 54,
+      "threshold_note": "At AFML's usual 1e-4 the FFD window is 281 bars — wider than the 277-day history — so the column silently comes out ALL-NaN. 1e-3 gives a 54-bar window and a feature with values.",
+      "d_note": "0.4 is the smallest d passing an ADF stationarity test (p<0.05) across the whole universe; per-symbol minima ranged 0.05..0.4. One global d keeps fracdiff_close comparable cross-sectionally."
     },
     "realized_vol_20": {
-      "column": "Close",
-      "window": 20,
-      "definition": "rolling std of log returns, not annualized"
+      "kind": "realized_vol",
+      "definition": "close.pct_change -> log returns -> rolling(20).std(); NOT annualized",
+      "warmup_rows": 20
     },
     "vwap_dev_20": {
-      "column": "Close",
-      "vwap_column": "wap",
-      "window": 20,
-      "definition": "Close / (sum(wap*Volume)/sum(Volume)) - 1"
+      "kind": "vwap_deviation",
+      "definition": "close / (rolling_sum(wap * volume) / rolling_sum(volume)) - 1, window 20",
+      "warmup_rows": 19
     }
   },
-  "output": {
-    "root": "lake/daily",
-    "layout": "file_per_symbol",
-    "file_template": "{symbol}.parquet",
-    "index": {
-      "name": "datetime",
-      "as_parquet_index": true,
-      "dtype": "datetime64[ns, UTC]",
-      "sorted": true,
-      "unique": true
-    },
-    "columns": [
-      "Open",
-      "High",
-      "Low",
-      "Close",
-      "Volume",
-      "wap",
-      "trade_count",
-      "adj_factor",
-      "fracdiff_close",
-      "realized_vol_20",
-      "vwap_dev_20"
+
+  "coverage_at_last_export": {
+    "exported_on": "2026-07-12",
+    "timeframe": "1d",
+    "symbols": 27,
+    "rows_per_symbol": 277,
+    "start": "2025-06-03",
+    "end": "2026-07-10",
+    "universe": [
+      "AAPL", "ADBE", "AMD", "AMZN", "BAC", "COST", "CRM", "CSCO", "CVX",
+      "DIS", "GOOGL", "HD", "JNJ", "JPM", "KO", "MA", "META", "MSFT",
+      "NVDA", "ORCL", "PEP", "PG", "TSLA", "UNH", "V", "WMT", "XOM"
     ],
-    "symbol_column": null,
-    "engine": "pyarrow",
-    "compression": "snappy",
-    "partition_cols": []
+    "note": "A snapshot for orientation, NOT a constraint. Re-exporting extends it; whatever is on disk is authoritative."
   },
+
   "reader": {
     "class": "vbt.ParquetData",
-    "pull": {
-      "paths": "lake/daily/*.parquet"
-    }
+    "pull": { "paths": "$LAKE_ROOT/daily/*.parquet" },
+    "example": "data = vbt.ParquetData.pull(paths=f\"{os.environ['LAKE_ROOT']}/daily/*.parquet\")  # data.close -> (277, 27)"
   }
 }
