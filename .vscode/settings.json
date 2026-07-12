@@ -1,0 +1,6 @@
+{
+	"python.defaultInterpreterPath": "/home/leif/vbtpro/.venv/bin/python",
+	"python.terminal.activateEnvironment": true,
+	"python.testing.pytestEnabled": true,
+	"python.testing.pytestArgs": ["."]
+}

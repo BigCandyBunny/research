@@ -1,0 +1,98 @@
+{
+  "source": {
+    "provider": "IBKR",
+    "feed": "TRADES",
+    "adjustment": "all",
+    "adjustment_method": "splits from TRADES; dividends applied via adj_factor = ADJUSTED_LAST/TRADES daily close (ADJUSTED_LAST is silently ignored on intraday bars, so it cannot be requested directly)",
+    "use_rth": true,
+    "derived_from": "tradeflow.bars_5min (aggregated to 1d)",
+    "raw_recoverable": "raw_price = price / adj_factor"
+  },
+  "universe": [
+    "AAPL",
+    "ADBE",
+    "AMD",
+    "AMZN",
+    "BAC",
+    "COST",
+    "CRM",
+    "CSCO",
+    "CVX",
+    "DIS",
+    "GOOGL",
+    "HD",
+    "JNJ",
+    "JPM",
+    "KO",
+    "MA",
+    "META",
+    "MSFT",
+    "NVDA",
+    "ORCL",
+    "PEP",
+    "PG",
+    "TSLA",
+    "UNH",
+    "V",
+    "WMT",
+    "XOM"
+  ],
+  "timeframe": "1d",
+  "start": "2025-06-03",
+  "end": "2026-07-10",
+  "features": {
+    "fracdiff_close": {
+      "column": "Close",
+      "transform": "log",
+      "d": 0.4,
+      "threshold": 0.001,
+      "d_selection": "min_ffd ADF p<0.05, global (max over symbols)"
+    },
+    "realized_vol_20": {
+      "column": "Close",
+      "window": 20,
+      "definition": "rolling std of log returns, not annualized"
+    },
+    "vwap_dev_20": {
+      "column": "Close",
+      "vwap_column": "wap",
+      "window": 20,
+      "definition": "Close / (sum(wap*Volume)/sum(Volume)) - 1"
+    }
+  },
+  "output": {
+    "root": "lake/daily",
+    "layout": "file_per_symbol",
+    "file_template": "{symbol}.parquet",
+    "index": {
+      "name": "datetime",
+      "as_parquet_index": true,
+      "dtype": "datetime64[ns, UTC]",
+      "sorted": true,
+      "unique": true
+    },
+    "columns": [
+      "Open",
+      "High",
+      "Low",
+      "Close",
+      "Volume",
+      "wap",
+      "trade_count",
+      "adj_factor",
+      "fracdiff_close",
+      "realized_vol_20",
+      "vwap_dev_20"
+    ],
+    "symbol_column": null,
+    "engine": "pyarrow",
+    "compression": "snappy",
+    "partition_cols": []
+  },
+  "reader": {
+    "class": "vbt.ParquetData",
+    "pull": {
+      "paths": "lake/daily/*.parquet"
+    }
+  }
+}
