@@ -100,19 +100,27 @@ git commit -m "type: description" --trailer "Reported-by: Leif Naess"
 ```text
 vbtpro/
 ├── hmm_regime.py        HMM regime indicator (hmmlearn wrapped in a vbt.IF)
-├── test_hmm_regime.py   its pytest suite
-├── demo_hmm_regime.py   regime as an on/off filter — daily or min5
+├── sizing.py            causal position-sizing primitives (band, inv-vol, shift)
+├── lake_checks.py       pure predicates for the lake contract
+├── test_*.py            one suite per module, beside it
+├── demo_hmm_regime.py   regime as an on/off filter — `demo_hmm_regime.py [daily|min5]`
 ├── demo_hmm_sizer.py    regime as a position sizer, vs a no-HMM control
 ├── HANDOFF_hmm.md   ⭐  state, findings and dead ends of the HMM work
-├── validate_lake.py     schema/completeness checks against the lake contract
+├── validate_lake.py     runs lake_checks over the lake — `validate_lake.py [daily|min5]`
 ├── lake/
 │   └── lake_config.json a DESCRIPTION of the lake contract; not executed
-├── Analyses/            notebooks and scratch analysis
+├── Analyses/            scratch analysis
 └── main.py              uv's scaffolding stub; unused
 ```
 
-Tests live beside the module they cover (`test_hmm_regime.py`), not in a `tests/`
-tree — this is a flat research repo and there is no package to mirror.
+Tests live beside the module they cover, not in a `tests/` tree — this is a flat
+research repo and there is no package to mirror.
+
+**Scripts get a testable seam.** `demo_*.py` and `validate_lake.py` pull the lake at
+import, so nothing inside them can be tested. Pure logic belongs in a module
+(`sizing.py`, `lake_checks.py`) with a sibling test; the script stays thin
+orchestration. Both modules exist because the logic was originally inline and had
+to be extracted before it could be covered — don't put it back.
 
 ## 7. The VBT environment
 
@@ -147,11 +155,16 @@ other projects.
 
 ## 9. Typing at the vbt boundary
 
-`ruff check` is clean and must stay clean. `pyright` sits at **5 residual errors**,
-all of them third-party stub gaps we cannot fix from here (pandas' `.sum()`
-overloads, hmmlearn's `covars_` typed `Optional`, `str.format`'s signature). Do not
-paper over them with blanket rule suppressions — that would hide real typos in the
-same categories. Keep the count at 5; if it grows, the new one is probably yours.
+`ruff check` is clean and must stay clean. `pyright` sits at **3 residual errors**,
+all of them third-party stub gaps we cannot fix from here (pandas' `DataFrame`
+constructor overloads, hmmlearn's `covars_` typed `Optional`, `str.format`'s
+signature). Do not paper over them with blanket rule suppressions — that would hide
+real typos in the same categories. Keep the count at 3; if it grows, the new one is
+probably yours.
+
+`pandas-stubs` is also incomplete in places (it omits `DatetimeIndex.time` and
+`.dayofweek`, and types `Index.astype` as returning `Index`). `cast` at the call
+site with a comment saying why, as in `lake_checks.rth_issues`.
 
 Two idioms exist because vbt is untyped, and both are deliberate:
 
@@ -165,9 +178,18 @@ Two idioms exist because vbt is untyped, and both are deliberate:
 
 ## 10. Known drift (as of 2026-07-13)
 
-Not bugs, but stale — fix them deliberately, don't trip over them:
+Not bugs here, but stale or surprising — fix them deliberately, don't trip over
+them. The first two belong to **trade-flow**, which owns the lake; this repo can
+only observe them.
 
-- `lake/lake_config.json` and `validate_lake.py` are both **daily-only**. They
-  predate the `min5/` dataset and neither knows it exists; `validate_lake.py`
-  hardcodes `$LAKE_ROOT/daily`.
+- **`fracdiff_close` uses a different threshold per resolution.** Daily has a
+  54-row warm-up (threshold 1e-3); min5 has **281** (threshold 1e-4). The 1e-3
+  value exists only because the 281-bar FFD window was wider than the 277-day
+  daily history and made the column all-NaN; min5 has ~43k bars and no such
+  problem. Sensible, but it means **`fracdiff_close` is not comparable across
+  resolutions**, and `lake_config.json` documents only the daily case.
+- **Symbol coverage is not aligned.** AAPL runs ahead of the other 26 symbols in
+  *both* resolutions. `ParquetData.pull` unions the index and NaN-fills the
+  laggards, which silently shortens any cross-sectional study. `validate_lake.py`
+  now reports this.
 - `README.md` is **empty**.
