@@ -21,8 +21,11 @@ reaching for one, you are in the wrong checkout.
 
 ## 2. Stack
 
-- **Python 3.12** (`.python-version`) — pinned by vectorbtpro's numba stack. Do not
-  bump it: the VBT env is the hard thing to rebuild, and nothing here needs 3.13.
+- **Python 3.12**, pinned by **`.python-version`** — which uv honours for `uv venv`,
+  `uv sync` and `uv run`. `requires-python = ">=3.12"` is only an honest floor
+  (scipy's); **no dependency forbids 3.13**, so nothing but `.python-version` is
+  holding the line. Moving interpreters is `uv venv --python 3.13 && uv sync` — do it
+  on purpose: the VBT env is the hard thing to rebuild and nothing here needs 3.13.
 - **uv** for packages. **Never pip** — not `pip install`, not `uv pip install`.
 - **vectorbtpro** — private, licensed, pinned to a git SSH rev (see §7).
 - **hmmlearn** (VBT ships no HMM), pandas, numpy `<2.5`.

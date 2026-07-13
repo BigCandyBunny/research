@@ -3,9 +3,20 @@ name = "vbtpro"
 version = "0.1.0"
 description = "Quant research and backtesting on the market-truth lake, using VectorBT PRO"
 readme = "README.md"
+
+# The floor is scipy's (>=3.12). vectorbtpro needs >=3.11, numba >=3.10.
+# No dependency declares a ceiling, so this is an honest lower bound and NOT the
+# thing that holds us on 3.12 -- `.python-version` does that, and uv honours it for
+# `uv venv` / `uv sync` / `uv run`. To move interpreters, change `.python-version`
+# and rebuild: `uv venv --python 3.13 && uv sync`. Do it on purpose: the VBT env is
+# the hard thing to rebuild and nothing here needs 3.13.
 requires-python = ">=3.12"
+
 dependencies = [
     "hmmlearn>=0.3.3",
+    # Mirrors numba's own declared bound (numpy<2.5,>=1.22). Redundant with the
+    # transitive constraint, kept so a numpy bump fails loudly at resolve time
+    # rather than as a numba error at import.
     "numpy<2.5",
     "python-dotenv>=1.2.2",
     "vectorbtpro[base,ind,stats]",
@@ -13,46 +24,46 @@ dependencies = [
 
 [dependency-groups]
 dev = [
-    "ipykernel>=7.3.0",
+    "ipykernel>=7.3.0",  # backs the user-level `vbtpro` Jupyter kernel — CLAUDE.md §7
     "pyright>=1.1.411",
     "pytest>=9.1.1",
     "ruff>=0.15.21",
 ]
 
 [tool.uv.sources]
+# Private and licensed. The licence is SSH access to this repo, not an API key.
 vectorbtpro = { git = "ssh://git@github.com/polakowo/vectorbt.pro.git", rev = "d4e9e4c7a99ac2b9aafb649353b451f75fb48e81" }
 
 [tool.ruff]
-line-length = 88
+line-length = 88  # the only limit — CLAUDE.md §4
 target-version = "py312"
-# Notebooks are scratch analysis, not shipped code.
+# Analyses/ is scratch; notebooks are not shipped code.
 extend-exclude = ["Analyses", "*.ipynb"]
 
 [tool.ruff.lint]
-# ANN and D are not cosmetic here -- they are how CLAUDE.md's "type hints on every
+# ANN and D are not cosmetic: they are how CLAUDE.md's "type hints on every
 # function" and "Google docstrings" rules get enforced instead of merely stated.
 select = ["E", "F", "I", "UP", "B", "SIM", "ANN", "D"]
 ignore = [
     "D107",    # __init__ docstring; the class docstring covers it
-    "D203",    # incompatible with D211 (ruff recommends picking D211)
-    "D213",    # incompatible with D212 (ruff recommends picking D212)
-    "ANN401",  # Any is legitimate at vbt boundaries, which are untyped
+    "D203",    # incompatible with D211 (ruff recommends D211)
+    "D213",    # incompatible with D212 (ruff recommends D212)
+    "ANN401",  # `Any` is legitimate at vbt's untyped boundaries — CLAUDE.md §9
 ]
 
 [tool.ruff.lint.pydocstyle]
 convention = "google"
 
 [tool.ruff.lint.per-file-ignores]
-# Tests document themselves through their names; demos are top-level scripts with
-# a module docstring and no functions to annotate.
+# A test's name is its documentation, and its return type is always None.
 "test_*.py" = ["D103", "ANN201"]
 
 [tool.pyright]
-include = ["*.py"]
+include = ["*.py"]  # flat repo; there is no package tree to walk
 exclude = ["Analyses", "**/__pycache__", ".venv"]
 venvPath = "."
 venv = ".venv"
 pythonVersion = "3.12"
 typeCheckingMode = "standard"
-# vectorbtpro and hmmlearn ship no type stubs; that is not our defect to report.
+# vectorbtpro and hmmlearn ship no type stubs; not our defect to report.
 reportMissingTypeStubs = false
