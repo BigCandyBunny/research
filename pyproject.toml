@@ -1,10 +1,11 @@
 [project]
 name = "vbtpro"
 version = "0.1.0"
-description = "Add your description here"
+description = "Quant research and backtesting on the market-truth lake, using VectorBT PRO"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "hmmlearn>=0.3.3",
     "numpy<2.5",
     "python-dotenv>=1.2.2",
     "vectorbtpro[base,ind,stats]",
@@ -13,8 +14,45 @@ dependencies = [
 [dependency-groups]
 dev = [
     "ipykernel>=7.3.0",
+    "pyright>=1.1.411",
     "pytest>=9.1.1",
+    "ruff>=0.15.21",
 ]
 
 [tool.uv.sources]
 vectorbtpro = { git = "ssh://git@github.com/polakowo/vectorbt.pro.git", rev = "d4e9e4c7a99ac2b9aafb649353b451f75fb48e81" }
+
+[tool.ruff]
+line-length = 88
+target-version = "py312"
+# Notebooks are scratch analysis, not shipped code; main.py is uv's scaffolding stub.
+extend-exclude = ["Analyses", "*.ipynb", "main.py"]
+
+[tool.ruff.lint]
+# ANN and D are not cosmetic here -- they are how CLAUDE.md's "type hints on every
+# function" and "Google docstrings" rules get enforced instead of merely stated.
+select = ["E", "F", "I", "UP", "B", "SIM", "ANN", "D"]
+ignore = [
+    "D107",    # __init__ docstring; the class docstring covers it
+    "D203",    # incompatible with D211 (ruff recommends picking D211)
+    "D213",    # incompatible with D212 (ruff recommends picking D212)
+    "ANN401",  # Any is legitimate at vbt boundaries, which are untyped
+]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.per-file-ignores]
+# Tests document themselves through their names; demos are top-level scripts with
+# a module docstring and no functions to annotate.
+"test_*.py" = ["D103", "ANN201"]
+
+[tool.pyright]
+include = ["*.py"]
+exclude = ["Analyses", "**/__pycache__", ".venv"]
+venvPath = "."
+venv = ".venv"
+pythonVersion = "3.12"
+typeCheckingMode = "standard"
+# vectorbtpro and hmmlearn ship no type stubs; that is not our defect to report.
+reportMissingTypeStubs = false
