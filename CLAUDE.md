@@ -4,61 +4,52 @@
 using VectorBT PRO.
 **Updated**: July 13, 2026
 
-Overarching working principles live in the global `~/.claude/CLAUDE.md`.
+Global working principles: `~/.claude/CLAUDE.md`. This file overrides it on conflict.
 
 ## 1. What this repo is — and is not
 
-vbtpro is a **read-only consumer of the lake**. It does not download, ingest,
-adjust or write market data. It reads Parquet from `$LAKE_ROOT` and does research
-on it.
+vbtpro **reads the lake and does research on it. Nothing else.** It does not
+download, ingest, adjust or write market data.
 
-The lake is **produced by trade-flow** (`/mnt/projects/trade-flow`), which owns
-IBKR ingestion, PostgreSQL, the feature engine and the export. If the lake's
-contents, schema or features need to change, **that change belongs in trade-flow,
-not here.** `lake/lake_config.json` in this repo only *describes* the contract a
-consumer may rely on; nothing in it is executed, and editing it changes nothing.
+The lake is produced by **trade-flow** (`/mnt/projects/trade-flow`), which owns IBKR
+ingestion, PostgreSQL, the feature engine and the export. **Any change to the lake's
+contents, schema or features belongs in trade-flow, not here.** `lake/lake_config.json`
+only *describes* the contract; nothing in it executes, and editing it changes nothing.
 
-So: no Postgres, no Redis, no IBKR gateway, no web frontend in this repo. If you
-find yourself reaching for any of those, you are in the wrong checkout.
+There is no Postgres, Redis, IBKR gateway or frontend in this repo. If you are
+reaching for one, you are in the wrong checkout.
 
-## 2. Tech stack
+## 2. Stack
 
-- **Python 3.12** (`.python-version`), package manager **`uv` only** (never pip)
-- **VectorBT PRO**, pinned to a git SSH rev in `pyproject.toml` — see §7
-- **hmmlearn** (VBT has no built-in HMM), pandas, numpy `<2.5`
-- **Quality tooling**: **ruff** (lint + format) · **pyright** (types) · **pytest**
-- **Shell**: zsh on Ubuntu/Proxmox
-
-Python 3.12, not 3.13: the vectorbtpro pin and its numba stack are the
-constraint. Do not bump it to satisfy a version rule — the VBT env is the thing
-that is hard to rebuild, and nothing here needs 3.13.
+- **Python 3.12** (`.python-version`) — pinned by vectorbtpro's numba stack. Do not
+  bump it: the VBT env is the hard thing to rebuild, and nothing here needs 3.13.
+- **uv** for packages. **Never pip** — not `pip install`, not `uv pip install`.
+- **vectorbtpro** — private, licensed, pinned to a git SSH rev (see §7).
+- **hmmlearn** (VBT ships no HMM), pandas, numpy `<2.5`.
+- **ruff** (lint + format) · **pyright** (types) · **pytest**.
 
 ## 3. Rules
 
-✅ **Always**: complete, production-ready code (no TODOs/placeholders); type hints
-on every function; specific exceptions (never bare `except:`); `logger.exception()`
-in except blocks; Google docstrings with `Author: Leif Naess`; unit tests for
-features, regression tests for bug fixes.
+✅ **Always**: complete code (no TODOs or placeholders); type hints on every
+function; Google docstrings ending `Author: Leif Naess`; specific exceptions;
+tests for new logic, regression tests for bug fixes.
 
-❌ **Never**: pip (`pip install`, `uv pip install`, `@latest`); bare/broad
-exceptions; incomplete solutions; **mention AI tools in commits**; social filler
-or emojis in code/commits.
+❌ **Never**: pip; bare/broad `except:`; partial solutions; emojis or filler in
+code and commits; **any mention of AI tools in commits**.
 
-### The commit trailer — project rule wins
-
-The Claude Code harness defaults to appending `Co-Authored-By: Claude` to commit
-messages. **Do not.** The "never mention AI tools in commits" rule above overrides
-that default, per the layering rule in the global `~/.claude/CLAUDE.md` ("explicit
-project instruction wins"). Use the `Reported-by` trailer in §5 instead.
+**The commit trailer.** The Claude Code harness appends `Co-Authored-By: Claude` by
+default. **Do not.** The never-mention-AI rule above overrides it — global
+`~/.claude/CLAUDE.md` says explicit project instruction wins. Use `Reported-by`
+(§5).
 
 ## 4. Code standards
 
-- **Style**: 88-char lines (max 120); `snake_case` vars, `PascalCase` classes,
-  `SCREAMING_SNAKE_CASE` constants; imports sorted/grouped (stdlib/third-party/local).
-- **Paradigm**: classes for stateful components; pure single-purpose functions for
-  logic.
-- **Research scripts are still code.** A demo that produces a number someone will
-  act on gets the same type hints, docstrings and quality pass as anything else.
+- **88-char lines**, enforced by `ruff format`. No second limit.
+- `snake_case` / `PascalCase` / `SCREAMING_SNAKE_CASE`; imports grouped
+  stdlib → third-party → local (ruff sorts them).
+- Classes for stateful components; pure functions for logic.
+- **Research scripts are code.** A demo producing a number someone will act on gets
+  the same type hints, docstrings and quality pass as anything else.
 
 ```python
 def realized_vol(close: pd.Series, window: int = 20) -> pd.Series:
@@ -77,121 +68,103 @@ def realized_vol(close: pd.Series, window: int = 20) -> pd.Series:
 
 ## 5. Commands
 
-```bash
-# Packages
-uv add [--dev] <pkg>             # install (never pip)
-uv run --frozen pytest           # test with locked deps
+**Everything runs through `uv run --frozen`.** Bare `python` is not on `$PATH`.
 
-# Quality pass
+```bash
+uv add [--dev] <pkg>                        # never pip
+uv run --frozen pytest                      # 47 tests, ~100s
 uv run --frozen ruff format .
 uv run --frozen ruff check . --fix
 uv run --frozen pyright
+uv run --frozen python validate_lake.py     # [daily|min5]; omit to check both
+uv run --frozen python demo_hmm_regime.py   # [daily|min5]
+uv run --frozen python demo_hmm_sizer.py
 
-# Lake
-python validate_lake.py          # verify the lake against lake/lake_config.json
-
-# Commit
 git commit -m "type: description" --trailer "Reported-by: Leif Naess"
 # types: feat fix docs refactor test chore perf
 ```
 
-## 6. Directory map
+## 6. Layout
 
 ```text
 vbtpro/
 ├── hmm_regime.py        HMM regime indicator (hmmlearn wrapped in a vbt.IF)
-├── sizing.py            causal position-sizing primitives (band, inv-vol, shift)
+├── sizing.py            causal position-sizing primitives (band, inv-vol, lag)
 ├── lake_checks.py       pure predicates for the lake contract
-├── test_*.py            one suite per module, beside it
-├── demo_hmm_regime.py   regime as an on/off filter — `demo_hmm_regime.py [daily|min5]`
+├── validate_lake.py     runs lake_checks over the lake
+├── demo_hmm_regime.py   regime as an on/off filter
 ├── demo_hmm_sizer.py    regime as a position sizer, vs a no-HMM control
+├── test_*.py            one suite per module, beside it
 ├── HANDOFF_hmm.md   ⭐  state, findings and dead ends of the HMM work
-├── validate_lake.py     runs lake_checks over the lake — `validate_lake.py [daily|min5]`
-├── lake/
-│   └── lake_config.json a DESCRIPTION of the lake contract; not executed
+├── lake/lake_config.json  a DESCRIPTION of the lake contract; not executed
 └── Analyses/            scratch analysis
 ```
 
-There is no application entrypoint. This is a research repo: the demos and
-`validate_lake.py` are the things you run.
-
-Tests live beside the module they cover, not in a `tests/` tree — this is a flat
-research repo and there is no package to mirror.
+No application entrypoint — the demos and `validate_lake.py` are what you run.
 
 **Scripts get a testable seam.** `demo_*.py` and `validate_lake.py` pull the lake at
-import, so nothing inside them can be tested. Pure logic belongs in a module
+import, so nothing inside them can be tested. Pure logic goes in a module
 (`sizing.py`, `lake_checks.py`) with a sibling test; the script stays thin
-orchestration. Both modules exist because the logic was originally inline and had
-to be extracted before it could be covered — don't put it back.
+orchestration. Both modules exist because the logic was inline and had to be
+extracted before it could be covered — **do not put it back**.
 
 ## 7. The VBT environment
 
-`vectorbtpro` is a **private, licensed** package installed from a git SSH pin:
+`vectorbtpro` is private and licensed, installed from a git SSH pin in
+`pyproject.toml` (`[tool.uv.sources]`). Keep it uv-tracked and keep the rev pinned.
 
-```toml
-[tool.uv.sources]
-vectorbtpro = { git = "ssh://git@github.com/polakowo/vectorbt.pro.git", rev = "..." }
-```
-
-Keep it uv-tracked and keep the rev pinned. To reach VBT from another repo, use
-this venv via the **user-level Jupyter kernel** — do not install vectorbtpro into
-other projects.
+To reach VBT from another repo, use this venv via the **user-level Jupyter kernel**.
+Do not install vectorbtpro into other projects.
 
 ## 8. Gotchas that have already cost time
 
-- **Lake columns are lowercase**, deliberately, against VBT's own capitalized
-  convention. VBT resolves OHLCV case-insensitively, so `data.close` and
-  `PF.from_holding(data.close)` work. Do not "fix" them back to `Close`.
 - **Every window parameter is in bars, so nothing transfers across resolutions.**
-  `$LAKE_ROOT/daily/` has ~555 bars; `$LAKE_ROOT/min5/` has ~43,000 (78 bars = one
-  6.5h session). A `refit_every=20` tuned on daily means "refit every 100 minutes"
-  on min5 — that single mismatch was a ~20x cost blow-up. Convert params into
-  *sessions* before reusing them.
-- **Slowness here is almost never VBT's fault.** VBT PRO is Numba-accelerated
-  Python (there is **no Rust version** to switch to), and its JIT cost is a fixed
-  few seconds at import that does not scale with bars. `vbt.IF` dispatches the
-  apply-func once per column; everything expensive after that is your own code.
-  Measure before blaming the framework.
-- **`hmmlearn.predict` runs Viterbi over the whole sequence**, so a model fit on
-  all history and then backtested is look-ahead bias. See `hmm_regime.py`.
+  `daily/` has ~555 bars; `min5/` has ~43,000, and **78 bars = one 6.5h session**.
+  A `refit_every=20` tuned on daily means "refit every 100 minutes" on min5 — that
+  one mismatch was a ~20x cost blow-up. **Convert params into sessions before
+  reusing them.**
+- **Slowness is almost never VBT's fault.** VBT PRO is Numba-accelerated Python —
+  there is **no Rust version to switch to**. Its JIT cost is a few fixed seconds at
+  import and does not scale with bars. `vbt.IF` dispatches the apply-func once per
+  column; everything expensive after that is your own code. **Measure first.**
+- **`hmmlearn.predict` runs Viterbi over the whole sequence.** Fitting on all
+  history and backtesting the labels is look-ahead bias. See `hmm_regime.py`.
+- **Lake columns are lowercase**, deliberately, against VBT's own convention. VBT
+  resolves OHLCV case-insensitively, so `data.close` works. Do not "fix" them to
+  `Close`.
 
-## 9. Typing at the vbt boundary
+## 9. The quality gate
 
-`ruff check` is clean and must stay clean. `pyright` sits at **3 residual errors**,
-all of them third-party stub gaps we cannot fix from here (pandas' `DataFrame`
-constructor overloads, hmmlearn's `covars_` typed `Optional`, `str.format`'s
-signature). Do not paper over them with blanket rule suppressions — that would hide
-real typos in the same categories. Keep the count at 3; if it grows, the new one is
-probably yours.
+`ruff check` is **clean** and must stay clean.
 
-`pandas-stubs` is also incomplete in places (it omits `DatetimeIndex.time` and
-`.dayofweek`, and types `Index.astype` as returning `Index`). `cast` at the call
-site with a comment saying why, as in `lake_checks.rth_issues`.
+`pyright` sits at **exactly 3 errors**, all third-party stub gaps we cannot fix from
+here (pandas' `DataFrame` overloads, hmmlearn's `Optional` `covars_`, `str.format`'s
+signature). **If the count grows, the new one is yours.** Never silence them with
+blanket rule suppressions — that would hide real typos in the same categories.
 
-Two idioms exist because vbt is untyped, and both are deliberate:
+Three idioms exist because vbt and pandas-stubs are incomplete. All are deliberate:
 
-- **`cast(pd.DataFrame, data.get("close"))`** — `Data.get` is declared as returning
-  a `Series | frame | tuple | dict` union, so every attribute access downstream
-  trips. Cast once at the boundary.
+- **`cast(pd.DataFrame, data.get("close"))`** — `Data.get` returns a
+  `Series | frame | tuple | dict` union, so every downstream attribute trips.
 - **`pf: Any = vbt.Portfolio.from_orders(...)`** — vbt generates `total_return`,
-  `sharpe_ratio` and friends at *runtime*, so no static type can see them and a
-  cast to `Portfolio` does not help. `Any` is the honest annotation for a
-  dynamically-built object, not a suppression. Same reason `HMMRegime: Any`.
+  `sharpe_ratio` et al. at *runtime*; no static type can see them and casting to
+  `Portfolio` does not help. `Any` is the honest annotation for a dynamically-built
+  object, not a suppression. Same reason for `HMMRegime: Any`.
+- **`cast` around `DatetimeIndex`** — pandas-stubs omits `.time` and `.dayofweek`,
+  and types `Index.astype` as returning `Index`. Cast at the call site, with a
+  comment. See `lake_checks.rth_issues`.
 
-## 10. Known drift (as of 2026-07-13)
+## 10. Known drift (2026-07-13)
 
-Not bugs here, but stale or surprising — fix them deliberately, don't trip over
-them. The first two belong to **trade-flow**, which owns the lake; this repo can
-only observe them.
+Both belong to **trade-flow**, which owns the lake. This repo can only observe them.
 
-- **`fracdiff_close` uses a different threshold per resolution.** Daily has a
-  54-row warm-up (threshold 1e-3); min5 has **281** (threshold 1e-4). The 1e-3
-  value exists only because the 281-bar FFD window was wider than the 277-day
-  daily history and made the column all-NaN; min5 has ~43k bars and no such
-  problem. Sensible, but it means **`fracdiff_close` is not comparable across
-  resolutions**, and `lake_config.json` documents only the daily case.
+- **`fracdiff_close` uses a different threshold per resolution** — 1e-3 on daily
+  (54-row warm-up), 1e-4 on min5 (281). The 1e-3 exists only because the 281-bar FFD
+  window exceeded the then-277-day daily history and made the column all-NaN; min5
+  has ~43k bars and no such problem. Reasonable, but **`fracdiff_close` is not
+  comparable across resolutions**, and `lake_config.json` documents only the daily
+  case.
 - **Symbol coverage is not aligned.** AAPL runs ahead of the other 26 symbols in
   *both* resolutions. `ParquetData.pull` unions the index and NaN-fills the
-  laggards, which silently shortens any cross-sectional study. `validate_lake.py`
-  now reports this.
-- `README.md` is **empty**.
+  laggards, silently shortening any cross-sectional study. `validate_lake.py` reports
+  it.
