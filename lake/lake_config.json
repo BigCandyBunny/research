@@ -10,12 +10,14 @@
     "src/research/lake.py and src/research/pipeline.py — not this file. This only",
     "records what a consumer may rely on.",
     "",
-    "Verify the lake against this description with:  python validate_lake.py"
+    "Verify the lake against this description with:",
+    "  uv run --frozen python validate_lake.py   # [daily|min5]; omit to check both",
+    "The checks themselves live in lake_checks.py and are unit-tested."
   ],
 
   "producer": {
     "repo": "/mnt/projects/trade-flow",
-    "entrypoint": "python scripts/export_lake.py --resolution daily",
+    "entrypoint": "python scripts/export_lake.py --resolution {daily|min5}",
     "system_of_record": "PostgreSQL 'tradeflow' (bars_5min, bars_daily, adjustment_factors)",
     "note": "Postgres is the ingestion system-of-record; this lake is its analytical projection. Bars are stored RAW and immutable there; adjustment is applied on export."
   },
@@ -23,6 +25,7 @@
   "location": {
     "root": "$LAKE_ROOT",
     "default": "/mnt/data/lake",
+    "resolutions": ["daily", "min5"],
     "rationale": "Outside every checkout, so any repo can consume it without depending on trade-flow's working tree. Set LAKE_ROOT in .env.",
     "gitignored": true
   },
@@ -31,7 +34,10 @@
     "provider": "IBKR",
     "feed": "TRADES",
     "use_rth": true,
-    "bar_origin": "bars_5min aggregated to 1d (first open, max high, min low, last close, sum volume, volume-weighted wap, sum trade_count)",
+    "bar_origin": {
+      "min5": "native 5-min TRADES bars",
+      "daily": "bars_5min aggregated to 1d (first open, max high, min low, last close, sum volume, volume-weighted wap, sum trade_count)"
+    },
     "adjustment": "all",
     "adjustment_method": [
       "Splits: already applied by IBKR within the TRADES feed.",
@@ -46,7 +52,7 @@
   },
 
   "layout": {
-    "path": "$LAKE_ROOT/daily/{symbol}.parquet",
+    "path": "$LAKE_ROOT/{resolution}/{symbol}.parquet",
     "one_file_per_symbol": true,
     "symbol_column": null,
     "symbol_note": "The symbol lives in the FILENAME (vbt's path_to_key derives it from the stem). A single long-format file makes 'symbol' a data COLUMN rather than a dimension — vbt.ParquetData.pull then returns a flat frame with no symbol axis. That is the bug this layout exists to prevent.",
@@ -59,7 +65,9 @@
     "dtype": "datetime64[ns, UTC]",
     "sorted": true,
     "unique": true,
-    "note": "Daily bars are date markers stamped at 00:00 UTC on the trading date. Postgres stores naive Europe/Oslo wall-clock (a known write-path issue, tracked in trade-flow spec 009); the US session never crosses midnight in Oslo, so the calendar date IS the trading date and no shifting is applied. Sub-daily resolutions DO need the Oslo->UTC conversion (research.pipeline.localize_bars)."
+    "daily_note": "Daily bars are date markers stamped at 00:00 UTC on the trading date. Postgres stores naive Europe/Oslo wall-clock (a known write-path issue, tracked in trade-flow spec 009); the US session never crosses midnight in Oslo, so the calendar date IS the trading date and no shifting is applied.",
+    "intraday_note": "Sub-daily resolutions DO need the Oslo->UTC conversion (research.pipeline.localize_bars). A missed or double-applied shift yields a parquet that is still perfectly well-formed — right dtypes, sorted, unique, no NaNs — whose bars simply sit outside the US session. Nothing but an explicit session check would notice.",
+    "intraday_verified": "lake_checks.rth_issues asserts every min5 bar falls inside [09:30, 16:00) America/New_York, Mon-Fri. Checked in America/New_York rather than UTC so it holds across DST: 09:30 New York is 13:30 UTC in summer and 14:30 UTC in winter. As of 2026-07-13 min5 passes, so the conversion IS applied."
   },
 
   "columns": {
@@ -88,46 +96,63 @@
   },
 
   "features": {
-    "_note": "Defined by trade-flow's services/feature_engine.py and computed over the FULL history before any slicing, so only the leading warm-up rows are NaN — there are no interior gaps.",
+    "_note": "Defined by trade-flow's services/feature_engine.py and computed over the FULL history before any slicing, so only the leading warm-up rows are NaN — there are no interior gaps. Warm-up counts are per resolution.",
     "fracdiff_close": {
       "kind": "frac_diff",
       "input": "log(close)",
       "d": 0.4,
-      "threshold": 0.001,
-      "warmup_rows": 54,
-      "threshold_note": "At AFML's usual 1e-4 the FFD window is 281 bars — wider than the 277-day history — so the column silently comes out ALL-NaN. 1e-3 gives a 54-bar window and a feature with values.",
-      "d_note": "0.4 is the smallest d passing an ADF stationarity test (p<0.05) across the whole universe; per-symbol minima ranged 0.05..0.4. One global d keeps fracdiff_close comparable cross-sectionally."
+      "threshold": { "daily": 0.001, "min5": 0.0001 },
+      "warmup_rows": { "daily": 54, "min5": 281 },
+      "NOT_COMPARABLE_ACROSS_RESOLUTIONS": "The threshold differs by resolution, so the FFD window does too (54 bars on daily, 281 on min5). Do not build a feature that compares or pools fracdiff_close across resolutions.",
+      "threshold_note": "AFML's usual 1e-4 gives a 281-bar FFD window. On daily that once exceeded the available history and made the column silently ALL-NaN, so daily was dropped to 1e-3 (54 bars). min5 has ~43k bars and no such problem, so it keeps 1e-4.",
+      "d_note": "0.4 is the smallest d passing an ADF stationarity test (p<0.05) across the whole universe; per-symbol minima ranged 0.05..0.4. One global d keeps fracdiff_close comparable cross-sectionally *within* a resolution."
     },
     "realized_vol_20": {
       "kind": "realized_vol",
       "definition": "close.pct_change -> log returns -> rolling(20).std(); NOT annualized",
-      "warmup_rows": 20
+      "warmup_rows": { "daily": 20, "min5": 20 },
+      "window_note": "The window is 20 BARS, so it means different things per resolution: ~4 weeks on daily, ~100 minutes on min5. Same column name, different horizon."
     },
     "vwap_dev_20": {
       "kind": "vwap_deviation",
       "definition": "close / (rolling_sum(wap * volume) / rolling_sum(volume)) - 1, window 20",
-      "warmup_rows": 19
+      "warmup_rows": { "daily": 19, "min5": 19 },
+      "window_note": "Also 20 bars, so the same per-resolution caveat as realized_vol_20 applies."
     }
   },
 
-  "coverage_at_last_export": {
-    "exported_on": "2026-07-12",
-    "timeframe": "1d",
-    "symbols": 27,
-    "rows_per_symbol": 277,
-    "start": "2025-06-03",
-    "end": "2026-07-10",
+  "coverage": {
+    "_note": "A snapshot for orientation, NOT a constraint. Re-exporting extends it; whatever is on disk is authoritative. Observed 2026-07-13.",
     "universe": [
       "AAPL", "ADBE", "AMD", "AMZN", "BAC", "COST", "CRM", "CSCO", "CVX",
       "DIS", "GOOGL", "HD", "JNJ", "JPM", "KO", "MA", "META", "MSFT",
       "NVDA", "ORCL", "PEP", "PG", "TSLA", "UNH", "V", "WMT", "XOM"
     ],
-    "note": "A snapshot for orientation, NOT a constraint. Re-exporting extends it; whatever is on disk is authoritative."
+    "symbols": 27,
+    "identical_universe_across_resolutions": true,
+    "daily": {
+      "timeframe": "1d",
+      "rows_per_symbol": "554-555",
+      "start": "2024-04-24",
+      "end": "2026-07-13"
+    },
+    "min5": {
+      "timeframe": "5min",
+      "rows_per_symbol": "42996-43009",
+      "start": "2024-04-24 13:30 UTC",
+      "end": "2026-07-13 14:30 UTC",
+      "bars_per_session": 78
+    },
+    "MISALIGNMENT_WARNING": "Symbol coverage is NOT aligned: as of 2026-07-13 AAPL runs ahead of the other 26 symbols in BOTH resolutions. vbt.ParquetData.pull unions the index and NaN-fills the laggards, which silently shortens any cross-sectional study and emits only a 'Symbols have mismatching index' warning. validate_lake.py reports which symbols are behind."
   },
 
   "reader": {
     "class": "vbt.ParquetData",
-    "pull": { "paths": "$LAKE_ROOT/daily/*.parquet" },
-    "example": "data = vbt.ParquetData.pull(paths=f\"{os.environ['LAKE_ROOT']}/daily/*.parquet\")  # data.close -> (277, 27)"
+    "pull": { "paths": "$LAKE_ROOT/{resolution}/*.parquet" },
+    "examples": [
+      "data = vbt.ParquetData.pull(paths=f\"{os.environ['LAKE_ROOT']}/daily/*.parquet\")  # data.close -> (555, 27)",
+      "data = vbt.ParquetData.pull(paths=f\"{os.environ['LAKE_ROOT']}/min5/*.parquet\")   # data.close -> (43009, 27)"
+    ],
+    "consumer_warning": "Every window parameter downstream is in BARS, so nothing transfers across resolutions. A lookback tuned on daily means something entirely different on min5 (78 bars = one session). Convert params into sessions before reusing them."
   }
 }
