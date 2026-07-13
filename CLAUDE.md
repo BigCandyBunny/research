@@ -109,9 +109,11 @@ vbtpro/
 ├── validate_lake.py     runs lake_checks over the lake — `validate_lake.py [daily|min5]`
 ├── lake/
 │   └── lake_config.json a DESCRIPTION of the lake contract; not executed
-├── Analyses/            scratch analysis
-└── main.py              uv's scaffolding stub; unused
+└── Analyses/            scratch analysis
 ```
+
+There is no application entrypoint. This is a research repo: the demos and
+`validate_lake.py` are the things you run.
 
 Tests live beside the module they cover, not in a `tests/` tree — this is a flat
 research repo and there is no package to mirror.
