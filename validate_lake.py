@@ -6,6 +6,7 @@ this repo -- vbtpro is a consumer of the lake, not its owner.
 
 import os
 from pathlib import Path
+from typing import cast
 
 import pandas as pd
 import pyarrow.parquet as pq
@@ -18,8 +19,17 @@ LAKE = LAKE_ROOT / "daily"
 # Lowercase end to end — project convention (2026-07-12). VBT resolves OHLCV
 # case-insensitively, so data.close / data.ohlcv / PF still work.
 EXPECTED_COLS = [
-    "open", "high", "low", "close", "volume", "wap", "trade_count",
-    "adj_factor", "fracdiff_close", "realized_vol_20", "vwap_dev_20",
+    "open",
+    "high",
+    "low",
+    "close",
+    "volume",
+    "wap",
+    "trade_count",
+    "adj_factor",
+    "fracdiff_close",
+    "realized_vol_20",
+    "vwap_dev_20",
 ]
 
 files = sorted(LAKE.glob("*.parquet"))
@@ -42,8 +52,17 @@ for f in files:
     ohlc = df[["open", "high", "low", "close"]]
     if (df.high < df.low).any() or (ohlc.max(axis=1) > df.high + 1e-9).any():
         issues.append(f"{f.stem}: OHLC violation")
-    base = ["open", "high", "low", "close", "volume", "wap", "trade_count", "adj_factor"]
-    if df[base].isna().any().any():
+    base = [
+        "open",
+        "high",
+        "low",
+        "close",
+        "volume",
+        "wap",
+        "trade_count",
+        "adj_factor",
+    ]
+    if bool(df[base].isna().to_numpy().any()):
         issues.append(f"{f.stem}: NaN in raw OHLCV")
     if not df["adj_factor"].between(0.5, 1.0 + 1e-9).all():
         issues.append(f"{f.stem}: adj_factor outside (0.5, 1.0]")
@@ -58,26 +77,39 @@ sample = pd.read_parquet(files[0])
 print(f"\n=== {files[0].stem} schema ===")
 print(pq.ParquetFile(files[0]).schema_arrow)
 
-print(f"\n=== warm-up NaNs (expected: fracdiff=54 @ d=0.4/1e-3, rv=20, vwap=19) ===")
+print("\n=== warm-up NaNs (expected: fracdiff=54 @ d=0.4/1e-3, rv=20, vwap=19) ===")
 nan_counts = {c: int(sample[c].isna().sum()) for c in EXPECTED_COLS[-3:]}
 print(nan_counts)
-print("all NaNs are leading (warm-up), none interior:",
-      all(sample[c].isna().values[: nan_counts[c]].all() and
-          not sample[c].isna().values[nan_counts[c]:].any() for c in nan_counts))
+print(
+    "all NaNs are leading (warm-up), none interior:",
+    all(
+        sample[c].isna().to_numpy()[: nan_counts[c]].all()
+        and not sample[c].isna().to_numpy()[nan_counts[c] :].any()
+        for c in nan_counts
+    ),
+)
 
 print("\n=== vbt.ParquetData.pull(lake/daily/*.parquet) ===")
 data = vbt.ParquetData.pull(paths=str(LAKE / "*.parquet"))
 print("symbols:", len(data.symbols), "->", list(data.symbols)[:6], "...")
-print("index:", data.wrapper.index[0], "->", data.wrapper.index[-1], f"({len(data.wrapper.index)} rows)")
+print(
+    "index:",
+    data.wrapper.index[0],
+    "->",
+    data.wrapper.index[-1],
+    f"({len(data.wrapper.index)} rows)",
+)
 print("features:", list(data.features))
 
-close = data.get("close")
+close = cast(pd.DataFrame, data.get("close"))
 print(f"\nClose frame: {close.shape} (rows x symbols)")
 print(close.iloc[-3:, :5].to_string())
 print("\nany NaN in Close across the panel:", bool(close.isna().any().any()))
 print("\ntail of engineered features (AAPL):")
 feat = pd.DataFrame(
-    {c: data.get(c)["AAPL"] for c in
-     ["fracdiff_close", "realized_vol_20", "vwap_dev_20"]}
+    {
+        c: cast(pd.DataFrame, data.get(c))["AAPL"]
+        for c in ["fracdiff_close", "realized_vol_20", "vwap_dev_20"]
+    }
 )
 print(feat.tail(3).to_string())
