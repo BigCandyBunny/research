@@ -4,6 +4,7 @@
 **Updated**: July 14, 2026
 
 @~/.claude/house/python.md
+@~/.claude/house/verification.md
 @~/.claude/house/git.md
 @~/.claude/house/data.md
 @~/.claude/house/enforcement.md
