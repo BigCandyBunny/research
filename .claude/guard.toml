@@ -1,0 +1,11 @@
+# Opt in to the shared hooks at ~/.claude/hooks/guard.py.
+# No file here (or a missing section) => that hook does nothing in this repo.
+
+[tdd]
+# Flat repo: modules and their `test_*.py` siblings live at the root together,
+# so the whole root is the source tree. Tests are recognised by FILENAME, which
+# is what makes this layout work at all.
+source = ["."]
+
+# No [spec] section: this repo keeps no specs/ — its state lives in HANDOFF_hmm.md.
+# So the commit guard and the per-turn sprint brief are both silent here.
